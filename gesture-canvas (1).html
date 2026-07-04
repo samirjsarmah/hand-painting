@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Gesture Canvas — Draw With Your Hand</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  :root{
+    --bg: #0b0d10;
+    --panel: #14171c;
+    --accent: #39ff88;
+    --accent2: #ff3860;
+    --text: #e8ecef;
+    --muted: #7b8794;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0; height:100%;
+    background:var(--bg);
+    color:var(--text);
+    font-family: 'Segoe UI', Roboto, system-ui, sans-serif;
+    overflow:hidden;
+  }
+  #app{
+    position:relative;
+    width:100vw; height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  #stage{
+    position:relative;
+    width:min(96vw, 1100px);
+    aspect-ratio: 4/3;
+    border-radius:16px;
+    overflow:hidden;
+    box-shadow: 0 0 0 1px #23272e, 0 20px 60px rgba(0,0,0,0.6);
+    background:#000;
+  }
+  video{
+    position:absolute; top:0; left:0;
+    width:100%; height:100%;
+    object-fit:cover;
+    transform: scaleX(-1); /* mirror */
+    filter: brightness(0.85) contrast(1.05);
+  }
+  canvas{
+    position:absolute; top:0; left:0;
+    width:100%; height:100%;
+  }
+  #hud{
+    position:absolute; top:14px; left:14px; right:14px;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    pointer-events:none;
+    z-index:5;
+  }
+  .badge{
+    background:rgba(20,23,28,0.75);
+    backdrop-filter: blur(6px);
+    border:1px solid #2a2f37;
+    border-radius:10px;
+    padding:8px 14px;
+    font-size:13px;
+    color:var(--muted);
+    letter-spacing:0.02em;
+  }
+  #gestureLabel{
+    font-size:16px;
+    font-weight:700;
+    color:var(--accent);
+    text-transform:uppercase;
+    letter-spacing:0.08em;
+  }
+  #legend{
+    position:absolute; bottom:14px; left:14px;
+    background:rgba(20,23,28,0.75);
+    backdrop-filter: blur(6px);
+    border:1px solid #2a2f37;
+    border-radius:10px;
+    padding:10px 14px;
+    font-size:12px;
+    color:var(--muted);
+    line-height:1.7;
+    z-index:5;
+  }
+  #legend b{ color:var(--text); }
+  #controls{
+    position:absolute; bottom:14px; right:14px;
+    display:flex; gap:8px;
+    z-index:5;
+  }
+  button{
+    background:var(--panel);
+    border:1px solid #2a2f37;
+    color:var(--text);
+    padding:8px 14px;
+    border-radius:8px;
+    font-size:13px;
+    cursor:pointer;
+    transition:0.15s ease;
+  }
+  button:hover{ border-color:var(--accent); color:var(--accent); }
+  #startOverlay{
+    position:absolute; inset:0;
+    background:rgba(6,7,9,0.92);
+    display:flex; flex-direction:column;
+    align-items:center; justify-content:center;
+    gap:16px;
+    z-index:20;
+    text-align:center;
+    padding:20px;
+  }
+  #startOverlay h1{
+    font-size:clamp(22px, 3vw, 32px);
+    margin:0;
+    letter-spacing:0.02em;
+  }
+  #startOverlay p{ color:var(--muted); max-width:480px; margin:0; font-size:14px; }
+  #startBtn{
+    background:var(--accent);
+    color:#04140b;
+    font-weight:700;
+    border:none;
+    padding:12px 28px;
+    border-radius:10px;
+    font-size:15px;
+  }
+  #startBtn:hover{ filter:brightness(1.1); color:#04140b; }
+  #status{ font-size:12px; color:var(--muted); }
+  .colorDot{
+    display:inline-block; width:10px; height:10px; border-radius:50%;
+    margin-right:6px; vertical-align:middle;
+  }
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="stage">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="draw"></canvas>
+    <canvas id="overlay"></canvas>
+
+    <div id="hud">
+      <div class="badge">Gesture: <span id="gestureLabel">—</span></div>
+      <div class="badge" id="status">Loading model…</div>
+    </div>
+
+    <div id="legend">
+      <div><span class="colorDot" style="background:var(--accent)"></span><b>☝️ One finger</b> — draw</div>
+      <div><span class="colorDot" style="background:#4da3ff"></span><b>✌️ Two fingers</b> — cycle color</div>
+      <div><span class="colorDot" style="background:#ffcc4d"></span><b>🖐 Open palm</b> — clear canvas</div>
+      <div><span class="colorDot" style="background:var(--accent2)"></span><b>🤏 Pinch</b> — particle burst</div>
+      <div><b>✊ Fist</b> — pen up (pause)</div>
+    </div>
+
+    <div id="controls">
+      <button id="clearBtn">Clear</button>
+      <button id="saveBtn">Save PNG</button>
+    </div>
+
+    <div id="startOverlay">
+      <h1>Gesture Canvas</h1>
+      <p>Draw in thin air. Your webcam tracks your hand and turns finger positions into brush strokes — no mouse, no touch. Everything runs locally in your browser; no video is uploaded anywhere.</p>
+      <button id="startBtn">Enable camera &amp; start</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<script>
+const video = document.getElementById('video');
+const drawCanvas = document.getElementById('draw');
+const overlayCanvas = document.getElementById('overlay');
+const drawCtx = drawCanvas.getContext('2d');
+const overlayCtx = overlayCanvas.getContext('2d');
+const gestureLabel = document.getElementById('gestureLabel');
+const statusEl = document.getElementById('status');
+const startOverlay = document.getElementById('startOverlay');
+const startBtn = document.getElementById('startBtn');
+const clearBtn = document.getElementById('clearBtn');
+const saveBtn = document.getElementById('saveBtn');
+
+const PALETTE = ['#39ff88', '#4da3ff', '#ffcc4d', '#ff3860', '#c77dff', '#ffffff'];
+let colorIndex = 0;
+
+let lastDrawPoint = null;
+let particles = [];
+let lastPinchTime = 0;
+let lastGesture = '';
+let trail = [];           // motion-comet trail of the tracked fingertip
+let pulseClock = 0;       // drives the pulsing halo animation
+
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],       // thumb
+  [0,5],[5,6],[6,7],[7,8],       // index
+  [5,9],[9,10],[10,11],[11,12],  // middle
+  [9,13],[13,14],[14,15],[15,16],// ring
+  [13,17],[17,18],[18,19],[19,20],// pinky
+  [0,17]                          // palm base
+];
+
+function resizeCanvases() {
+  const rect = drawCanvas.parentElement.getBoundingClientRect();
+  [drawCanvas, overlayCanvas].forEach(c => {
+    c.width = rect.width;
+    c.height = rect.height;
+  });
+}
+window.addEventListener('resize', resizeCanvases);
+
+// --- Landmark helpers ---
+// MediaPipe hand landmark indices:
+// 0 wrist, 4 thumb tip, 8 index tip, 12 middle tip, 16 ring tip, 20 pinky tip
+// PIP joints (one below tip): 6 index, 10 middle, 14 ring, 18 pinky
+
+function fingerExtended(landmarks, tipIdx, pipIdx) {
+  // In image space (mirrored), "up" means smaller y
+  return landmarks[tipIdx].y < landmarks[pipIdx].y - 0.02;
+}
+
+function thumbExtended(landmarks, handedness) {
+  // Thumb tip vs IP joint, compare x since thumb moves sideways
+  const tip = landmarks[4], ip = landmarks[3];
+  return handedness === 'Right' ? (tip.x < ip.x - 0.02) : (tip.x > ip.x + 0.02);
+}
+
+function countFingers(landmarks, handedness) {
+  let count = 0;
+  if (thumbExtended(landmarks, handedness)) count++;
+  if (fingerExtended(landmarks, 8, 6)) count++;
+  if (fingerExtended(landmarks, 12, 10)) count++;
+  if (fingerExtended(landmarks, 16, 14)) count++;
+  if (fingerExtended(landmarks, 20, 18)) count++;
+  return count;
+}
+
+function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function toCanvasCoords(pt) {
+  // Landmarks are normalized [0,1] in the ORIGINAL (unmirrored) frame from the model.
+  // Our video is displayed mirrored via CSS, so mirror x here to match what's on screen.
+  return {
+    x: (1 - pt.x) * drawCanvas.width,
+    y: pt.y * drawCanvas.height
+  };
+}
+
+function spawnParticles(x, y, color) {
+  for (let i = 0; i < 28; i++) {
+    const angle = (Math.PI * 2 * i) / 28 + Math.random() * 0.3;
+    const speed = 2 + Math.random() * 4;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 1,
+      color
+    });
+  }
+}
+
+function updateParticles() {
+  particles = particles.filter(p => p.life > 0);
+  overlayCtx.save();
+  overlayCtx.globalCompositeOperation = 'lighter';
+  for (const p of particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vx *= 0.96;
+    p.vy *= 0.96;
+    p.life -= 0.025;
+    overlayCtx.globalAlpha = Math.max(p.life, 0);
+    overlayCtx.fillStyle = p.color;
+    overlayCtx.beginPath();
+    overlayCtx.arc(p.x, p.y, 4 * p.life + 1, 0, Math.PI * 2);
+    overlayCtx.fill();
+  }
+  overlayCtx.restore();
+  overlayCtx.globalAlpha = 1;
+}
+
+// Neon wireframe skeleton of the whole hand, drawn fresh every frame.
+function drawSkeleton(landmarks) {
+  overlayCtx.save();
+  overlayCtx.globalCompositeOperation = 'lighter';
+
+  // bones
+  for (const [a, b] of HAND_CONNECTIONS) {
+    const p1 = toCanvasCoords(landmarks[a]);
+    const p2 = toCanvasCoords(landmarks[b]);
+    const grad = overlayCtx.createLinearGradient(p1.x, p1.y, p2.x, p2.y);
+    grad.addColorStop(0, 'rgba(57,255,136,0.65)');
+    grad.addColorStop(1, 'rgba(77,163,255,0.65)');
+    overlayCtx.strokeStyle = grad;
+    overlayCtx.lineWidth = 2.5;
+    overlayCtx.beginPath();
+    overlayCtx.moveTo(p1.x, p1.y);
+    overlayCtx.lineTo(p2.x, p2.y);
+    overlayCtx.stroke();
+  }
+
+  // joints — size pulses slightly with depth (z) for a subtle 3D feel
+  for (let i = 0; i < landmarks.length; i++) {
+    const p = toCanvasCoords(landmarks[i]);
+    const depth = 1 - Math.min(Math.max(landmarks[i].z * -4, -1), 1) * 0.5; // rough scale
+    const r = (i % 4 === 0 ? 5 : 3) * depth;
+    const glow = overlayCtx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3);
+    glow.addColorStop(0, 'rgba(255,255,255,0.9)');
+    glow.addColorStop(0.4, 'rgba(57,255,136,0.5)');
+    glow.addColorStop(1, 'rgba(57,255,136,0)');
+    overlayCtx.fillStyle = glow;
+    overlayCtx.beginPath();
+    overlayCtx.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
+    overlayCtx.fill();
+  }
+  overlayCtx.restore();
+}
+
+// Comet-style fading trail behind the tracked fingertip.
+function updateTrail(x, y, color) {
+  trail.push({ x, y, color, life: 1 });
+  if (trail.length > 18) trail.shift();
+
+  overlayCtx.save();
+  overlayCtx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < trail.length; i++) {
+    const t = trail[i];
+    t.life *= 0.9;
+    const size = 10 * (i / trail.length) + 1;
+    overlayCtx.globalAlpha = t.life * (i / trail.length);
+    overlayCtx.fillStyle = t.color;
+    overlayCtx.beginPath();
+    overlayCtx.arc(t.x, t.y, size, 0, Math.PI * 2);
+    overlayCtx.fill();
+  }
+  overlayCtx.restore();
+  overlayCtx.globalAlpha = 1;
+}
+
+// Pulsing ring halo around the active fingertip — the main "tracking" cursor.
+function drawPulseCursor(x, y, color, active) {
+  pulseClock += 0.12;
+  const pulse = (Math.sin(pulseClock) + 1) / 2; // 0..1
+  const baseR = active ? 14 : 18;
+
+  overlayCtx.save();
+  overlayCtx.globalCompositeOperation = 'lighter';
+
+  // outer breathing ring
+  overlayCtx.beginPath();
+  overlayCtx.arc(x, y, baseR + pulse * 8, 0, Math.PI * 2);
+  overlayCtx.strokeStyle = color;
+  overlayCtx.globalAlpha = 0.5 - pulse * 0.3;
+  overlayCtx.lineWidth = 2;
+  overlayCtx.stroke();
+
+  // inner solid ring
+  overlayCtx.beginPath();
+  overlayCtx.arc(x, y, baseR * 0.45, 0, Math.PI * 2);
+  overlayCtx.globalAlpha = 0.9;
+  overlayCtx.fillStyle = color;
+  overlayCtx.fill();
+
+  overlayCtx.restore();
+  overlayCtx.globalAlpha = 1;
+}
+
+function onResults(results) {
+  // Fresh frame on the overlay layer — the persistent artwork lives on drawCanvas instead.
+  overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+  if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+    gestureLabel.textContent = '—';
+    lastDrawPoint = null;
+    trail = [];
+    updateParticles();
+    return;
+  }
+
+  const landmarks = results.multiHandLandmarks[0];
+  const handedness = results.multiHandedness && results.multiHandedness[0]
+    ? results.multiHandedness[0].label
+    : 'Right';
+
+  drawSkeleton(landmarks);
+
+  const fingerCount = countFingers(landmarks, handedness);
+  const indexTip = toCanvasCoords(landmarks[8]);
+  const thumbTip = toCanvasCoords(landmarks[4]);
+  const pinchDist = dist(landmarks[4], landmarks[8]) * ((drawCanvas.width + drawCanvas.height) / 2);
+
+  const color = PALETTE[colorIndex];
+
+  // Pinch detection (thumb + index close together), independent of finger count
+  const isPinching = pinchDist < 35;
+
+  if (isPinching) {
+    gestureLabel.textContent = 'Pinch — burst';
+    const now = Date.now();
+    if (now - lastPinchTime > 350) {
+      const midX = (indexTip.x + thumbTip.x) / 2;
+      const midY = (indexTip.y + thumbTip.y) / 2;
+      spawnParticles(midX, midY, PALETTE[(colorIndex + 1) % PALETTE.length]);
+      lastPinchTime = now;
+    }
+    updateTrail(indexTip.x, indexTip.y, color);
+    drawPulseCursor(indexTip.x, indexTip.y, color, true);
+    lastDrawPoint = null;
+  } else if (fingerCount >= 5) {
+    gestureLabel.textContent = 'Open palm — clear';
+    drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+    trail = [];
+    lastDrawPoint = null;
+  } else if (fingerCount === 0) {
+    gestureLabel.textContent = 'Fist — pen up';
+    trail = [];
+    lastDrawPoint = null;
+  } else if (fingerCount === 2) {
+    gestureLabel.textContent = 'Two fingers — color cycle';
+    const nextColor = PALETTE[(colorIndex + 1) % PALETTE.length];
+    updateTrail(indexTip.x, indexTip.y, nextColor);
+    drawPulseCursor(indexTip.x, indexTip.y, nextColor, false);
+    if (lastGesture !== 'two') {
+      colorIndex = (colorIndex + 1) % PALETTE.length;
+    }
+    lastDrawPoint = null;
+  } else {
+    // 1 (or 3-4, treat as drawing too) finger = draw
+    gestureLabel.textContent = 'Drawing';
+    drawCtx.strokeStyle = color;
+    drawCtx.lineWidth = 6;
+    drawCtx.lineCap = 'round';
+    drawCtx.shadowColor = color;
+    drawCtx.shadowBlur = 8;
+
+    if (lastDrawPoint) {
+      drawCtx.beginPath();
+      drawCtx.moveTo(lastDrawPoint.x, lastDrawPoint.y);
+      drawCtx.lineTo(indexTip.x, indexTip.y);
+      drawCtx.stroke();
+    }
+    lastDrawPoint = indexTip;
+    updateTrail(indexTip.x, indexTip.y, color);
+    drawPulseCursor(indexTip.x, indexTip.y, color, true);
+  }
+
+  updateParticles();
+
+  lastGesture = fingerCount === 2 ? 'two' : '';
+}
+
+let hands, camera;
+
+async function start() {
+  resizeCanvases();
+  startOverlay.style.display = 'none';
+  statusEl.textContent = 'Requesting camera…';
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 720 }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+  } catch (err) {
+    statusEl.textContent = 'Camera access denied or unavailable.';
+    startOverlay.style.display = 'flex';
+    startOverlay.querySelector('p').textContent =
+      'Camera permission was blocked. Open this file directly in your browser (not inside another preview frame) and allow camera access when prompted.';
+    return;
+  }
+
+  statusEl.textContent = 'Loading hand-tracking model…';
+
+  hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.6
+  });
+  hands.onResults(onResults);
+
+  camera = new Camera(video, {
+    onFrame: async () => {
+      await hands.send({ image: video });
+    },
+    width: 960,
+    height: 720
+  });
+  camera.start();
+
+  statusEl.textContent = 'Live';
+}
+
+startBtn.addEventListener('click', start);
+
+clearBtn.addEventListener('click', () => {
+  drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+});
+
+saveBtn.addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.download = 'gesture-canvas.png';
+  link.href = drawCanvas.toDataURL('image/png');
+  link.click();
+});
+</script>
+
+</body>
+</html>
